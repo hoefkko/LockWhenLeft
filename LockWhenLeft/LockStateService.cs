@@ -2,7 +2,6 @@
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Threading;
-using System.Windows.Forms;
 // using Gma.System.MouseKeyHook;
 using Timer = System.Windows.Forms.Timer;
 
@@ -19,18 +18,6 @@ public enum AppIconState
 
 public class LockStateService : ILockStateService
 {
-    [DllImport("user32.dll")]
-    private static extern IntPtr SetWindowsHookEx(int idHook, LowLevelHookProc lpfn, IntPtr hMod, uint dwThreadId);
-
-    [DllImport("user32.dll")]
-    private static extern bool UnhookWindowsHookEx(IntPtr hhk);
-
-    [DllImport("user32.dll")]
-    private static extern IntPtr CallNextHookEx(IntPtr hhk, int nCode, IntPtr wParam, IntPtr lParam);
-
-    [DllImport("kernel32.dll")]
-    private static extern IntPtr GetModuleHandle(string lpModuleName);
-
     private const int WH_KEYBOARD_LL = 13;
     private const int WM_KEYDOWN = 0x0100;
 
@@ -46,15 +33,29 @@ public class LockStateService : ILockStateService
     public const int WM_MBUTTONDOWN = 0x0207;
     public const int WM_MOUSEWHEEL = 0x020A;
     public const int WM_XBUTTONDOWN = 0x020B; // X Button 1 or 2 pressed
-    public const int WM_XBUTTONUP = 0x020C;   // X Button 1 or 2 released
+    public const int WM_XBUTTONUP = 0x020C; // X Button 1 or 2 released
     public const int WM_MOUSEHWHEEL = 0x020E; // Horizontal scroll
-    private delegate IntPtr LowLevelHookProc(int nCode, IntPtr wParam, IntPtr lParam);
-    private LowLevelHookProc _keyboardHookProc;
-    private LowLevelHookProc _mouseHookProc;
     private IntPtr _keyboardHookId = IntPtr.Zero;
+    private LowLevelHookProc _keyboardHookProc;
     private IntPtr _mouseHookId = IntPtr.Zero;
+    private LowLevelHookProc _mouseHookProc;
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr SetWindowsHookEx(int idHook, LowLevelHookProc lpfn, IntPtr hMod, uint dwThreadId);
+
+    [DllImport("user32.dll")]
+    private static extern bool UnhookWindowsHookEx(IntPtr hhk);
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr CallNextHookEx(IntPtr hhk, int nCode, IntPtr wParam, IntPtr lParam);
+
+    [DllImport("kernel32.dll")]
+    private static extern IntPtr GetModuleHandle(string lpModuleName);
+
+    private delegate IntPtr LowLevelHookProc(int nCode, IntPtr wParam, IntPtr lParam);
 
     #region Constants & Fields
+
     private const int BackgroundDelay = 2;
 
     // Configurable delays (defaults)
@@ -63,6 +64,7 @@ public class LockStateService : ILockStateService
     private int _popupTimeout = 5;
 
     private readonly IPersonDetector _detector;
+
     private readonly Thread _detectorThread;
     // private IKeyboardMouseEvents _globalHook;
 
@@ -78,50 +80,73 @@ public class LockStateService : ILockStateService
     private bool _isManuallyPaused;
     private bool _isOnBattery;
     private bool _isSessionLocked;
+    private double _totalSeconds;
+    private bool _motionDetectedProperty;
+
     #endregion
 
     #region Events
+
     public event Action<AppIconState> IconStateChanged;
     public event Action<int> ShowLockPopup;
     public event Action<int> UpdatePopupTimer;
     public event Action CancelLockPopup;
     public event Action LockWorkstation;
     public event Action WakeScreen;
+
+    public event Action NoPersonDetectedWhileActivity;
+
     #endregion
 
     #region Initialization & Teardown
+
     public LockStateService(IPersonDetector detector)
     {
         _detector = detector ?? throw new ArgumentNullException(nameof(detector));
-        _lastMotion = DateTime.Now;
+        LastMotion = DateTime.Now;
 
+        _detector.UnusableImage += UnusableImage;
         _detector.PersonDetected += OnMotionDetected;
         _detector.NoPersonDetected += OnNoMotionDetected;
         _detector.NoPersonButChairDetected += OnNoMotionDetectedButChairDetected;
         _detector.OnErrorOccurred += errMsg => Debug.WriteLine($"Detector Error: {errMsg}");
 
-        _detectorThread = new Thread(_detector.Start) { IsBackground = true };
+        _detectorThread = new Thread(_detector.Start) {IsBackground = true};
         _detectorThread.Start();
 
         SetupGlobalInputHook();
 
-        _inactivityTimer = new Timer { Interval = 1000 };
+        _inactivityTimer = new Timer {Interval = 1000};
         _inactivityTimer.Tick += (s, e) => CheckInactivity();
         _inactivityTimer.Start();
 
-        _enableDetectorTimer = new Timer { Interval = _noInputActiveDelay * 1000 }; // Use renamed field
+        _enableDetectorTimer = new Timer {Interval = _noInputActiveDelay * 1000}; // Use renamed field
         _enableDetectorTimer.Tick += (s, e) =>
         {
             if (!_isManuallyPaused && !_isOnBattery && _detector.Paused)
             {
-                _lastMotion = DateTime.Now;
+                LastMotion = DateTime.Now;
                 _detector.Paused = false;
                 Debug.WriteLine($"{DateTime.Now} Input inactivity timer expired. Resuming detection.");
                 UpdateIconState();
             }
+
             _enableDetectorTimer.Stop();
         };
     }
+
+    public DateTime LastMotion
+    {
+        get => _lastMotion;
+        set
+        {
+            if (value - _lastMotion > TimeSpan.FromSeconds(1) )
+                Debug.WriteLine($"LastMotion : {value}");
+            _lastMotion = value;
+        }
+    }
+
+    public double ElapsedSeconds => _totalSeconds;
 
     public void Stop()
     {
@@ -140,6 +165,7 @@ public class LockStateService : ILockStateService
     #endregion
 
     #region Public State Setters
+
     public void SetManualPause(bool isPaused)
     {
         _isManuallyPaused = isPaused;
@@ -162,7 +188,7 @@ public class LockStateService : ILockStateService
         }
         else
         {
-            _lastMotion = DateTime.Now;
+            LastMotion = DateTime.Now;
             UpdateDetectorPauseState();
         }
     }
@@ -170,7 +196,7 @@ public class LockStateService : ILockStateService
     public void CancelLockFromUserInput()
     {
         _popupVisible = false;
-        _lastMotion = DateTime.Now;
+        LastMotion = DateTime.Now;
         UpdateIconState();
         Debug.WriteLine($"{DateTime.Now} Lock cancelled by user.");
     }
@@ -190,13 +216,21 @@ public class LockStateService : ILockStateService
     {
         _popupTimeout = seconds;
     }
+
     #endregion
 
     #region Core Logic: Detector & Input
+
+    private void UnusableImage()
+    {
+        LastMotion = DateTime.Now;
+    }
+
     private void OnMotionDetected()
     {
+        MotionDetected = true;
         _motionDetected = true;
-        _lastMotion = DateTime.Now;
+        LastMotion = DateTime.Now;
 
         if (_popupVisible)
         {
@@ -215,8 +249,22 @@ public class LockStateService : ILockStateService
         }
     }
 
+    public bool MotionDetected
+    {
+        get => _motionDetectedProperty;
+        set
+        {
+            if (_motionDetectedProperty == value)
+                return;
+            _motionDetectedProperty = value;
+            // if (!_motionDetectedProperty)
+            //     _detector.Image.Save($"c:\\temp\\LockWhenLeft\\NoPerson {DateTime.Now.ToString("YYYY-MM-dd hhmmssnnn")}.bmp");
+        }
+    }
+
     private void OnNoMotionDetected()
     {
+        MotionDetected = false;
         _motionDetected = false;
     }
 
@@ -224,11 +272,6 @@ public class LockStateService : ILockStateService
     {
         _motionDetected = false;
         ShowLockPopupInternal();
-    }
-
-    private void OnGlobalInput(object sender, EventArgs e)
-    {
-        HandleGlobalInput();
     }
 
     private void HandleGlobalInput()
@@ -240,7 +283,7 @@ public class LockStateService : ILockStateService
             if (!_detector.Paused) _detector.Paused = true;
         }
 
-        _lastMotion = DateTime.Now;
+        LastMotion = DateTime.Now;
 
         if (_popupVisible)
         {
@@ -274,20 +317,17 @@ public class LockStateService : ILockStateService
                 _popupVisible = false;
                 CancelLockPopup?.Invoke();
 
-                if (!_isSessionLocked && !_detector.Paused && !_motionDetected)
-                {
-                    LockWorkstation?.Invoke();
-                }
+                if (!_isSessionLocked && !_detector.Paused && !_motionDetected) LockWorkstation?.Invoke();
             }
             else
             {
-                UpdatePopupTimer?.Invoke(Math.Max(0, _popupTimeout - (int)elapsed));
+                UpdatePopupTimer?.Invoke(Math.Max(0, _popupTimeout - (int) elapsed));
             }
         }
         else if (!_detector.Paused && !_isSessionLocked)
         {
-            var secondsSinceLastMotion = (DateTime.Now - _lastMotion).TotalSeconds;
-
+            var secondsSinceLastMotion = (DateTime.Now - LastMotion).TotalSeconds;
+            Debug.WriteLine($"secondsSinceLastMotion : {secondsSinceLastMotion}");
             if (secondsSinceLastMotion >= _noPersonDetectedDelay) // Use renamed field
             {
                 ShowLockPopupInternal();
@@ -311,6 +351,7 @@ public class LockStateService : ILockStateService
     #endregion
 
     #region Helper Methods
+
     private void SetupGlobalInputHook()
     {
         _keyboardHookProc = KeyboardHookCallback;
@@ -355,7 +396,7 @@ public class LockStateService : ILockStateService
         }
         else
         {
-            var secondsSinceLastMotion = (DateTime.Now - _lastMotion).TotalSeconds;
+            var secondsSinceLastMotion = (DateTime.Now - LastMotion).TotalSeconds;
             if (secondsSinceLastMotion < BackgroundDelay)
                 currentIcon = AppIconState.Active_PersonPresent;
             else
@@ -378,6 +419,7 @@ public class LockStateService : ILockStateService
             UnhookWindowsHookEx(_keyboardHookId);
             _keyboardHookId = IntPtr.Zero;
         }
+
         if (_mouseHookId != IntPtr.Zero)
         {
             UnhookWindowsHookEx(_mouseHookId);
@@ -387,14 +429,14 @@ public class LockStateService : ILockStateService
 
     private IntPtr SetKeyboardHook(LowLevelHookProc proc)
     {
-        using var curProcess = System.Diagnostics.Process.GetCurrentProcess();
+        using var curProcess = Process.GetCurrentProcess();
         using var curModule = curProcess.MainModule;
         return SetWindowsHookEx(WH_KEYBOARD_LL, proc, GetModuleHandle(curModule.ModuleName), 0);
     }
 
     private IntPtr SetMouseHook(LowLevelHookProc proc)
     {
-        using var curProcess = System.Diagnostics.Process.GetCurrentProcess();
+        using var curProcess = Process.GetCurrentProcess();
         using var curModule = curProcess.MainModule;
         return SetWindowsHookEx(WH_MOUSE_LL, proc, GetModuleHandle(curModule.ModuleName), 0);
     }
@@ -402,12 +444,9 @@ public class LockStateService : ILockStateService
     private IntPtr KeyboardHookCallback(int nCode, IntPtr wParam, IntPtr lParam)
     {
         // var sw = Stopwatch.StartNew();
-        if (nCode >= 0 && wParam == (IntPtr)WM_KEYDOWN)
-        {
-            HandleGlobalInput();
-            // int vkCode = Marshal.ReadInt32(lParam);
-            // Debug.WriteLine($"keyboard {vkCode}");
-        }
+        if (nCode >= 0 && wParam == WM_KEYDOWN) HandleGlobalInput();
+        // int vkCode = Marshal.ReadInt32(lParam);
+        // Debug.WriteLine($"keyboard {vkCode}");
         // sw.Stop();
         // Debug.WriteLine($"Keyboard hook took {sw.ElapsedMilliseconds}");
         return CallNextHookEx(_keyboardHookId, nCode, wParam, lParam);
@@ -416,17 +455,15 @@ public class LockStateService : ILockStateService
     private IntPtr MouseHookCallback(int nCode, IntPtr wParam, IntPtr lParam)
     {
         // var sw = Stopwatch.StartNew();
-        if (nCode >= 0 && (wParam == (IntPtr) WM_LBUTTONDOWN || wParam == (IntPtr) WM_RBUTTONDOWN ||
-                           wParam == (IntPtr) WM_LBUTTONUP || wParam == (IntPtr) WM_MOUSEMOVE ||
-                           wParam == (IntPtr) WM_RBUTTONUP || wParam == (IntPtr) WM_MBUTTONDOWN ||
-                           wParam == (IntPtr) WM_MOUSEHWHEEL || wParam == (IntPtr) WM_XBUTTONDOWN ||
-                           wParam == (IntPtr) WM_XBUTTONUP || wParam == (IntPtr) WM_MOUSEWHEEL))
-        {
+        if (nCode >= 0 && (wParam == WM_LBUTTONDOWN || wParam == WM_RBUTTONDOWN ||
+                           wParam == WM_LBUTTONUP || wParam == WM_MOUSEMOVE ||
+                           wParam == WM_RBUTTONUP || wParam == WM_MBUTTONDOWN ||
+                           wParam == WM_MOUSEHWHEEL || wParam == WM_XBUTTONDOWN ||
+                           wParam == WM_XBUTTONUP || wParam == WM_MOUSEWHEEL))
             HandleGlobalInput();
-            // Debug.WriteLine($"Mouse hook HandleGlobalInput took {sw.ElapsedMilliseconds}");
-            // int vkCode = Marshal.ReadInt32(lParam);
-            // Debug.WriteLine($"mouse {vkCode}");
-        }
+        // Debug.WriteLine($"Mouse hook HandleGlobalInput took {sw.ElapsedMilliseconds}");
+        // int vkCode = Marshal.ReadInt32(lParam);
+        // Debug.WriteLine($"mouse {vkCode}");
         // sw.Stop();
         // Debug.WriteLine($"Mouse hook took {sw.ElapsedMilliseconds}");
         return CallNextHookEx(_mouseHookId, nCode, wParam, lParam);
@@ -443,7 +480,7 @@ public class LockStateService : ILockStateService
         if (disposing)
         {
             // _globalHook.Dispose();
-            this.Stop();
+            Stop();
             _enableDetectorTimer.Dispose();
             _inactivityTimer.Dispose();
         }

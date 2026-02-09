@@ -4,7 +4,6 @@ using System.Diagnostics;
 using System.Drawing;
 using System.IO;
 using System.Threading;
-using System.Threading.Tasks;
 using Emgu.CV;
 using Emgu.CV.CvEnum;
 using Emgu.CV.Dnn;
@@ -15,6 +14,27 @@ namespace LockWhenLeft;
 
 public class PersonDetectorAI : IPersonDetector
 {
+    #region Constructor
+
+    public PersonDetectorAI()
+    {
+        InitializeDetector();
+        TryReinitializeCamera();
+        _running = true;
+    }
+
+    #endregion
+
+    #region Nested Types
+
+    private class Detection
+    {
+        public RectangleF Box { get; set; }
+        public float Confidence { get; set; }
+    }
+
+    #endregion
+
     #region Fields
 
     private const float NMS_THRESHOLD = 0.4f;
@@ -27,20 +47,10 @@ public class PersonDetectorAI : IPersonDetector
 
     #endregion
 
-    #region Constructor
-
-    public PersonDetectorAI()
-    {
-        InitializeDetector();
-        TryReinitializeCamera();
-        _running = true;
-    }
-
-    #endregion
-
     #region Properties & Events
 
     public int Sensitivity { get; set; }
+    public Mat Image { get; }
     public event Action PersonDetected;
     public event Action NoPersonDetected;
     public event Action NoPersonButChairDetected;
@@ -63,7 +73,7 @@ public class PersonDetectorAI : IPersonDetector
 
     public float ConfidenceTreshold
     {
-        get => (int)(confidenceTreshold * 100);
+        get => (int) (confidenceTreshold * 100);
         set => confidenceTreshold = value / 100;
     }
 
@@ -75,6 +85,8 @@ public class PersonDetectorAI : IPersonDetector
     {
         _running = false;
     }
+
+    public event Action? UnusableImage;
 
     public void Start()
     {
@@ -88,6 +100,7 @@ public class PersonDetectorAI : IPersonDetector
                         _capture?.Dispose();
                         _capture = null;
                     }
+
                     Thread.Sleep(250);
                     continue;
                 }
@@ -113,6 +126,7 @@ public class PersonDetectorAI : IPersonDetector
                         Thread.Sleep(100);
                         continue;
                     }
+
                     // BRIGHTNESS CHECK, PREVENT FALSE POSITIVES
                     using (var grayFrame = new Mat())
                     {
@@ -126,15 +140,18 @@ public class PersonDetectorAI : IPersonDetector
                             // If we previously saw a person, send "no person"
                             if (isPersonDetected)
                             {
+                                Debug.WriteLine("To dark, no person.");
                                 isPersonDetected = false;
                                 NoPersonDetected?.Invoke();
                             }
+
                             // Still provide the (dark) frame to the UI
                             NewFrameAvailable?.Invoke(frame.ToBitmap());
                             Thread.Sleep(100); // Wait a bit before next frame
                             continue; // Skip detection
                         }
                     }
+
                     try
                     {
                         var detections = DetectPersons(frame);
@@ -143,11 +160,10 @@ public class PersonDetectorAI : IPersonDetector
                         NewFrameAvailable?.Invoke(frame.ToBitmap());
 
                         if (isPersonDetected)
-                        {
                             PersonDetected?.Invoke();
-                        }
                         else
                         {
+                            Debug.WriteLine("No person detected");
                             NoPersonDetected?.Invoke();
                         }
                     }
@@ -234,12 +250,12 @@ public class PersonDetectorAI : IPersonDetector
         var output = new Mat();
         net.Forward(output);
 
-        var outputData = (float[,,])output.GetData();
+        var outputData = (float[,,]) output.GetData();
         var dimensions = outputData.GetLength(1);
         var rows = outputData.GetLength(2);
 
-        float xFactor = (float)frame.Width / inputWidth;
-        float yFactor = (float)frame.Height / inputHeight;
+        var xFactor = (float) frame.Width / inputWidth;
+        var yFactor = (float) frame.Height / inputHeight;
 
         for (var i = 0; i < rows; i++)
         {
@@ -258,10 +274,10 @@ public class PersonDetectorAI : IPersonDetector
 
             if ((classId == 0 || classId == 74) && maxScore > confidenceTreshold)
             {
-                float centerX = outputData[0, 0, i] * xFactor;
-                float centerY = outputData[0, 1, i] * yFactor;
-                float width = outputData[0, 2, i] * xFactor;
-                float height = outputData[0, 3, i] * xFactor;
+                var centerX = outputData[0, 0, i] * xFactor;
+                var centerY = outputData[0, 1, i] * yFactor;
+                var width = outputData[0, 2, i] * xFactor;
+                var height = outputData[0, 3, i] * xFactor;
 
                 var x = centerX - width / 2;
                 var y = centerY - height / 2;
@@ -282,8 +298,8 @@ public class PersonDetectorAI : IPersonDetector
 
             for (var i = 0; i < allPersonDetections.Count; i++)
             {
-                boxes[i] = new Rectangle((int)allPersonDetections[i].Box.X, (int)allPersonDetections[i].Box.Y,
-                    (int)allPersonDetections[i].Box.Width, (int)allPersonDetections[i].Box.Height);
+                boxes[i] = new Rectangle((int) allPersonDetections[i].Box.X, (int) allPersonDetections[i].Box.Y,
+                    (int) allPersonDetections[i].Box.Width, (int) allPersonDetections[i].Box.Height);
                 confidences[i] = allPersonDetections[i].Confidence;
             }
 
@@ -298,6 +314,7 @@ public class PersonDetectorAI : IPersonDetector
             allPersonDetections = finalDetections;
             isPersonDetected = finalDetections.Count > 0;
         }
+
         return allPersonDetections;
     }
 
@@ -306,10 +323,10 @@ public class PersonDetectorAI : IPersonDetector
         foreach (var detection in detections)
         {
             var box = new Rectangle(
-                (int)detection.Box.X,
-                (int)detection.Box.Y,
-                (int)detection.Box.Width,
-                (int)detection.Box.Height
+                (int) detection.Box.X,
+                (int) detection.Box.Y,
+                (int) detection.Box.Width,
+                (int) detection.Box.Height
             );
 
             CvInvoke.Rectangle(frame, box, new MCvScalar(0, 255, 0), 2);
@@ -328,16 +345,6 @@ public class PersonDetectorAI : IPersonDetector
                 new Point(box.X, box.Y - 5),
                 FontFace.HersheySimplex, 0.5, new MCvScalar(0, 0, 0));
         }
-    }
-
-    #endregion
-
-    #region Nested Types
-
-    private class Detection
-    {
-        public RectangleF Box { get; set; }
-        public float Confidence { get; set; }
     }
 
     #endregion

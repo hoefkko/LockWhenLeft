@@ -14,7 +14,9 @@ namespace LockWhenLeft;
 public partial class MainForm : Form
 {
     // ... (P/Invoke, Constants, Fields remain the same) ...
+
     #region P/Invoke & Constants
+
     [DllImport("user32.dll")]
     public static extern bool LockWorkStation();
 
@@ -32,9 +34,11 @@ public partial class MainForm : Form
     private const int PersonDetectedEventId = 1002;
     private const int NoPersonDetectedLockEventId = 1003;
     private const int NoPersonButChairDetectedLockEventId = 1004;
+
     #endregion
 
     #region Fields
+
     private readonly IPersonDetector _detector;
     private readonly ILockStateService _lockService;
 
@@ -45,7 +49,7 @@ public partial class MainForm : Form
     private ToolStripMenuItem _pauseItem;
     private NotifyIcon _trayIcon;
     private ContextMenuStrip _trayMenu;
-    private List<Form> _popups = new List<Form>();
+    private readonly List<Form> _popups = new();
 
     private bool _pauseWasEnabledByAC;
     private readonly AutoStart _autoStart;
@@ -90,13 +94,14 @@ public partial class MainForm : Form
         SystemEvents.PowerModeChanged += SystemEvents_PowerModeChanged;
 
         UpdatePowerStatus();
-        this.Shown += HandleShown;
+        Shown += HandleShown;
+        // chkForceCamera.Checked = true;
     }
 
     private void HandleShown(object? sender, EventArgs e)
     {
-        this.Hide();
-        this.Shown -= HandleShown;
+        Hide();
+        Shown -= HandleShown;
     }
 
     private void MainForm_FormClosing(object sender, FormClosingEventArgs e)
@@ -115,6 +120,7 @@ public partial class MainForm : Form
             _trayIcon?.Dispose();
         }
     }
+
     #endregion
 
     #region Logic Service Event Handlers (UI Reactions)
@@ -127,7 +133,7 @@ public partial class MainForm : Form
             return;
         }
 
-        Icon newIcon = _greenIcon;
+        var newIcon = _greenIcon;
         switch (state)
         {
             case AppIconState.Standby_InputActive: newIcon = _greenIcon; break;
@@ -137,7 +143,7 @@ public partial class MainForm : Form
         }
 
         if (_trayIcon != null && _trayIcon.Icon != newIcon) _trayIcon.Icon = newIcon;
-        if (this.Icon != null && this.Icon != newIcon) this.Icon = newIcon;
+        if (Icon != null && Icon != newIcon) Icon = newIcon;
     }
 
     private void OnShowLockPopup(int timeout)
@@ -216,7 +222,7 @@ public partial class MainForm : Form
     {
         if (InvokeRequired)
         {
-            BeginInvoke(new Action(OnCancelLockPopup));
+            BeginInvoke(OnCancelLockPopup);
             return;
         }
 
@@ -225,6 +231,7 @@ public partial class MainForm : Form
             p.Close();
             p.Dispose();
         }
+
         _popups.Clear();
     }
 
@@ -232,7 +239,7 @@ public partial class MainForm : Form
     {
         if (InvokeRequired)
         {
-            BeginInvoke(new Action(OnLockWorkstation));
+            BeginInvoke(OnLockWorkstation);
             return;
         }
 
@@ -244,7 +251,7 @@ public partial class MainForm : Form
     {
         if (InvokeRequired)
         {
-            BeginInvoke(new Action(OnWakeScreen));
+            BeginInvoke(OnWakeScreen);
             return;
         }
 
@@ -261,7 +268,7 @@ public partial class MainForm : Form
     private void SystemEvents_PowerModeChanged(object sender, PowerModeChangedEventArgs e)
     {
         if (e.Mode == PowerModes.StatusChange)
-            BeginInvoke(new Action(UpdatePowerStatus));
+            BeginInvoke(UpdatePowerStatus);
     }
 
     private void UpdatePowerStatus()
@@ -284,7 +291,7 @@ public partial class MainForm : Form
 
     private void SystemEvents_SessionSwitch(object sender, SessionSwitchEventArgs e)
     {
-        BeginInvoke(new Action(() =>
+        BeginInvoke(() =>
         {
             if (e.Reason == SessionSwitchReason.SessionLock)
             {
@@ -296,7 +303,7 @@ public partial class MainForm : Form
                 Debug.WriteLine($"PC unlocked at {DateTime.Now}");
                 _lockService.SetSessionLockState(false);
             }
-        }));
+        });
     }
 
     private void OnNewFrameAvailable(Bitmap frame)
@@ -307,7 +314,9 @@ public partial class MainForm : Form
             {
                 BeginInvoke(new Action<Bitmap>(OnNewFrameAvailable), frame);
             }
-            catch (ObjectDisposedException) { }
+            catch (ObjectDisposedException)
+            {
+            }
         }
         else
         {
@@ -359,7 +368,7 @@ public partial class MainForm : Form
     // *** UPDATED Event Handlers ***
     private void NoInputActiveDelayNumericUpDown_ValueChanged(object sender, EventArgs e)
     {
-        var newValue = (int)noInputActiveDelayNumericUpDown.Value;
+        var newValue = (int) noInputActiveDelayNumericUpDown.Value;
         _lockService.SetNoInputActiveDelay(newValue);
         Settings.Default.NoInputActiveDelay = newValue;
         Settings.Default.Save();
@@ -367,7 +376,7 @@ public partial class MainForm : Form
 
     private void NoPersonDetectedDelayNumericUpDown_ValueChanged(object sender, EventArgs e)
     {
-        var newValue = (int)noPersonDetectedDelayNumericUpDown.Value;
+        var newValue = (int) noPersonDetectedDelayNumericUpDown.Value;
         _lockService.SetNoPersonDetectedDelay(newValue);
         Settings.Default.NoPersonDetectedDelay = newValue;
         Settings.Default.Save();
@@ -375,7 +384,7 @@ public partial class MainForm : Form
 
     private void PopupTimeoutNumericUpDown_ValueChanged(object sender, EventArgs e)
     {
-        var newValue = (int)popupTimeoutNumericUpDown.Value;
+        var newValue = (int) popupTimeoutNumericUpDown.Value;
         _lockService.SetPopupTimeout(newValue);
         Settings.Default.PopupTimeout = newValue;
         Settings.Default.Save();
@@ -409,12 +418,9 @@ public partial class MainForm : Form
     private void SetupTray()
     {
         _trayMenu = new ContextMenuStrip();
-        _pauseItem = new ToolStripMenuItem("Pause") { Checked = false, CheckOnClick = true };
+        _pauseItem = new ToolStripMenuItem("Pause") {Checked = false, CheckOnClick = true};
 
-        _pauseItem.CheckedChanged += (s, e) =>
-        {
-            _lockService.SetManualPause(_pauseItem.Checked);
-        };
+        _pauseItem.CheckedChanged += (s, e) => { _lockService.SetManualPause(_pauseItem.Checked); };
 
         var exitItem = new ToolStripMenuItem("Exit");
         exitItem.Click += (s, e) =>
@@ -470,22 +476,26 @@ public partial class MainForm : Form
     {
         // 1. Load No Input Active Delay
         var inputDelay = Settings.Default.NoInputActiveDelay;
-        if (inputDelay < noInputActiveDelayNumericUpDown.Minimum) inputDelay = (int)noInputActiveDelayNumericUpDown.Minimum;
-        if (inputDelay > noInputActiveDelayNumericUpDown.Maximum) inputDelay = (int)noInputActiveDelayNumericUpDown.Maximum;
+        if (inputDelay < noInputActiveDelayNumericUpDown.Minimum)
+            inputDelay = (int) noInputActiveDelayNumericUpDown.Minimum;
+        if (inputDelay > noInputActiveDelayNumericUpDown.Maximum)
+            inputDelay = (int) noInputActiveDelayNumericUpDown.Maximum;
         noInputActiveDelayNumericUpDown.Value = inputDelay;
         _lockService.SetNoInputActiveDelay(inputDelay);
 
         // 2. Load No Person Detected Delay
         var noPersonDelay = Settings.Default.NoPersonDetectedDelay;
-        if (noPersonDelay < noPersonDetectedDelayNumericUpDown.Minimum) noPersonDelay = (int)noPersonDetectedDelayNumericUpDown.Minimum;
-        if (noPersonDelay > noPersonDetectedDelayNumericUpDown.Maximum) noPersonDelay = (int)noPersonDetectedDelayNumericUpDown.Maximum;
+        if (noPersonDelay < noPersonDetectedDelayNumericUpDown.Minimum)
+            noPersonDelay = (int) noPersonDetectedDelayNumericUpDown.Minimum;
+        if (noPersonDelay > noPersonDetectedDelayNumericUpDown.Maximum)
+            noPersonDelay = (int) noPersonDetectedDelayNumericUpDown.Maximum;
         noPersonDetectedDelayNumericUpDown.Value = noPersonDelay;
         _lockService.SetNoPersonDetectedDelay(noPersonDelay);
 
         // 3. Load Popup Timeout
         var popupTimeout = Settings.Default.PopupTimeout;
-        if (popupTimeout < popupTimeoutNumericUpDown.Minimum) popupTimeout = (int)popupTimeoutNumericUpDown.Minimum;
-        if (popupTimeout > popupTimeoutNumericUpDown.Maximum) popupTimeout = (int)popupTimeoutNumericUpDown.Maximum;
+        if (popupTimeout < popupTimeoutNumericUpDown.Minimum) popupTimeout = (int) popupTimeoutNumericUpDown.Minimum;
+        if (popupTimeout > popupTimeoutNumericUpDown.Maximum) popupTimeout = (int) popupTimeoutNumericUpDown.Maximum;
         popupTimeoutNumericUpDown.Value = popupTimeout;
         _lockService.SetPopupTimeout(popupTimeout);
 
@@ -527,5 +537,6 @@ public partial class MainForm : Form
             Debug.WriteLine($"Failed to write to Event Log: {ex.Message}");
         }
     }
+
     #endregion
 }

@@ -8,26 +8,26 @@ namespace LockWhenLeft;
 // http://stackoverflow.com/a/19914018/198065
 public class AutoStart(string applicationName)
 {
-    string taskName = $"Start {applicationName}";
+    private readonly string taskName = $"Start {applicationName}";
 
     public bool IsEnabled
     {
         get
         {
-            using (TaskService ts = new TaskService())
+            using (var ts = new TaskService())
+            {
                 return ts.GetTask(taskName) != null;
+            }
         }
         set
         {
             if (value)
-            {
                 ScheduleAppOnLogon();
-            }
             else if (IsEnabled)
-            {
-                using (TaskService ts = new TaskService())
+                using (var ts = new TaskService())
+                {
                     ts.RootFolder.DeleteTask(taskName);
-            }
+                }
         }
     }
 
@@ -35,7 +35,7 @@ public class AutoStart(string applicationName)
     {
         try
         {
-            using (TaskService ts = new TaskService())
+            using (var ts = new TaskService())
             {
                 // **Check if the task already exists**
                 if (ts.GetTask(taskName) != null)
@@ -49,16 +49,16 @@ public class AutoStart(string applicationName)
                 Console.WriteLine($"Task '{taskName}' not found. Creating...");
 
                 // Get the path to your application's executable
-                string appPath = Environment.ProcessPath;
+                var appPath = Environment.ProcessPath;
 
                 // Create a new task definition
-                TaskDefinition td = ts.NewTask();
+                var td = ts.NewTask();
                 td.RegistrationInfo.Description = taskName;
                 td.Principal.RunLevel = TaskRunLevel.Highest;
                 td.Settings.DisallowStartIfOnBatteries = false;
                 td.Settings.StopIfGoingOnBatteries = false;
                 // Create the "On Logon" trigger
-                LogonTrigger logonTrigger = new LogonTrigger();
+                var logonTrigger = new LogonTrigger();
                 logonTrigger.Delay = TimeSpan.FromSeconds(0);
                 td.Triggers.Add(logonTrigger);
 
@@ -76,5 +76,4 @@ public class AutoStart(string applicationName)
             Console.WriteLine($"Error scheduling task: {ex.Message}");
         }
     }
-
 }
