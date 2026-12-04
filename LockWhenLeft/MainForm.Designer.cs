@@ -21,6 +21,14 @@ namespace LockWhenLeft
         private System.Windows.Forms.NumericUpDown popupTimeoutNumericUpDown;
         private System.Windows.Forms.Label popupTimeoutLabel;
 
+        private System.Windows.Forms.GroupBox trustedWifiGroupBox;
+        private System.Windows.Forms.Label currentWifiLabel;
+        private System.Windows.Forms.ListBox trustedWifiListBox;
+        private System.Windows.Forms.TextBox trustedWifiTextBox;
+        private System.Windows.Forms.Button addWifiButton;
+        private System.Windows.Forms.Button addCurrentWifiButton;
+        private System.Windows.Forms.Button removeWifiButton;
+
 
         protected override void Dispose(bool disposing)
         {
@@ -51,12 +59,20 @@ namespace LockWhenLeft
             noPersonDetectedDelayLabel = new System.Windows.Forms.Label();
             popupTimeoutNumericUpDown = new System.Windows.Forms.NumericUpDown();
             popupTimeoutLabel = new System.Windows.Forms.Label();
+            trustedWifiGroupBox = new System.Windows.Forms.GroupBox();
+            currentWifiLabel = new System.Windows.Forms.Label();
+            trustedWifiListBox = new System.Windows.Forms.ListBox();
+            trustedWifiTextBox = new System.Windows.Forms.TextBox();
+            addWifiButton = new System.Windows.Forms.Button();
+            addCurrentWifiButton = new System.Windows.Forms.Button();
+            removeWifiButton = new System.Windows.Forms.Button();
             ((System.ComponentModel.ISupportInitialize) cameraFeedBox).BeginInit();
             ((System.ComponentModel.ISupportInitialize) confidenceTresholdTrackBar).BeginInit();
             ((System.ComponentModel.ISupportInitialize) sensitivityTrackBar).BeginInit();
             ((System.ComponentModel.ISupportInitialize) noInputActiveDelayNumericUpDown).BeginInit();
             ((System.ComponentModel.ISupportInitialize) noPersonDetectedDelayNumericUpDown).BeginInit();
             ((System.ComponentModel.ISupportInitialize) popupTimeoutNumericUpDown).BeginInit();
+            trustedWifiGroupBox.SuspendLayout();
             SuspendLayout();
             //
             // cameraFeedBox
@@ -197,9 +213,86 @@ namespace LockWhenLeft
             popupTimeoutLabel.TabIndex = 11;
             popupTimeoutLabel.Text = "Popup Timeout (sec)";
             //
+            // trustedWifiGroupBox
+            //
+            trustedWifiGroupBox.Anchor = ((System.Windows.Forms.AnchorStyles) ((System.Windows.Forms.AnchorStyles.Bottom | System.Windows.Forms.AnchorStyles.Left) | System.Windows.Forms.AnchorStyles.Right));
+            trustedWifiGroupBox.Controls.Add(currentWifiLabel);
+            trustedWifiGroupBox.Controls.Add(trustedWifiListBox);
+            trustedWifiGroupBox.Controls.Add(trustedWifiTextBox);
+            trustedWifiGroupBox.Controls.Add(addWifiButton);
+            trustedWifiGroupBox.Controls.Add(addCurrentWifiButton);
+            trustedWifiGroupBox.Controls.Add(removeWifiButton);
+            trustedWifiGroupBox.Location = new System.Drawing.Point(12, 865);
+            trustedWifiGroupBox.Name = "trustedWifiGroupBox";
+            trustedWifiGroupBox.Size = new System.Drawing.Size(742, 245);
+            trustedWifiGroupBox.TabIndex = 13;
+            trustedWifiGroupBox.TabStop = false;
+            trustedWifiGroupBox.Text = "Trusted Wi-Fi networks (camera off, never lock)";
+            //
+            // currentWifiLabel
+            //
+            currentWifiLabel.AutoEllipsis = true;
+            currentWifiLabel.Anchor = ((System.Windows.Forms.AnchorStyles) ((System.Windows.Forms.AnchorStyles.Top | System.Windows.Forms.AnchorStyles.Left) | System.Windows.Forms.AnchorStyles.Right));
+            currentWifiLabel.Location = new System.Drawing.Point(15, 32);
+            currentWifiLabel.Name = "currentWifiLabel";
+            currentWifiLabel.Size = new System.Drawing.Size(712, 30);
+            currentWifiLabel.TabIndex = 0;
+            currentWifiLabel.Text = "Current Wi-Fi: -";
+            //
+            // trustedWifiListBox
+            //
+            trustedWifiListBox.Anchor = ((System.Windows.Forms.AnchorStyles) ((System.Windows.Forms.AnchorStyles.Top | System.Windows.Forms.AnchorStyles.Left) | System.Windows.Forms.AnchorStyles.Right));
+            trustedWifiListBox.IntegralHeight = false;
+            trustedWifiListBox.Location = new System.Drawing.Point(15, 68);
+            trustedWifiListBox.Name = "trustedWifiListBox";
+            trustedWifiListBox.SelectionMode = System.Windows.Forms.SelectionMode.MultiExtended;
+            trustedWifiListBox.Size = new System.Drawing.Size(450, 160);
+            trustedWifiListBox.Sorted = true;
+            trustedWifiListBox.TabIndex = 1;
+            //
+            // trustedWifiTextBox
+            //
+            trustedWifiTextBox.Anchor = ((System.Windows.Forms.AnchorStyles) (System.Windows.Forms.AnchorStyles.Top | System.Windows.Forms.AnchorStyles.Right));
+            trustedWifiTextBox.Location = new System.Drawing.Point(480, 68);
+            trustedWifiTextBox.Name = "trustedWifiTextBox";
+            trustedWifiTextBox.PlaceholderText = "Wi-Fi name";
+            trustedWifiTextBox.Size = new System.Drawing.Size(247, 31);
+            trustedWifiTextBox.TabIndex = 2;
+            //
+            // addWifiButton
+            //
+            addWifiButton.Anchor = ((System.Windows.Forms.AnchorStyles) (System.Windows.Forms.AnchorStyles.Top | System.Windows.Forms.AnchorStyles.Right));
+            addWifiButton.Location = new System.Drawing.Point(480, 108);
+            addWifiButton.Name = "addWifiButton";
+            addWifiButton.Size = new System.Drawing.Size(247, 38);
+            addWifiButton.TabIndex = 3;
+            addWifiButton.Text = "Add";
+            addWifiButton.UseVisualStyleBackColor = true;
+            //
+            // addCurrentWifiButton
+            //
+            addCurrentWifiButton.Anchor = ((System.Windows.Forms.AnchorStyles) (System.Windows.Forms.AnchorStyles.Top | System.Windows.Forms.AnchorStyles.Right));
+            addCurrentWifiButton.Location = new System.Drawing.Point(480, 149);
+            addCurrentWifiButton.Name = "addCurrentWifiButton";
+            addCurrentWifiButton.Size = new System.Drawing.Size(247, 38);
+            addCurrentWifiButton.TabIndex = 4;
+            addCurrentWifiButton.Text = "Add current Wi-Fi";
+            addCurrentWifiButton.UseVisualStyleBackColor = true;
+            //
+            // removeWifiButton
+            //
+            removeWifiButton.Anchor = ((System.Windows.Forms.AnchorStyles) (System.Windows.Forms.AnchorStyles.Top | System.Windows.Forms.AnchorStyles.Right));
+            removeWifiButton.Enabled = false;
+            removeWifiButton.Location = new System.Drawing.Point(480, 190);
+            removeWifiButton.Name = "removeWifiButton";
+            removeWifiButton.Size = new System.Drawing.Size(247, 38);
+            removeWifiButton.TabIndex = 5;
+            removeWifiButton.Text = "Remove selected";
+            removeWifiButton.UseVisualStyleBackColor = true;
+            //
             // MainForm
             //
-            ClientSize = new System.Drawing.Size(770, 900);
+            ClientSize = new System.Drawing.Size(770, 1125);
             Controls.Add(sensitivityLabel);
             Controls.Add(sensitivityTrackBar);
             Controls.Add(chkForceCamera);
@@ -213,6 +306,7 @@ namespace LockWhenLeft
             Controls.Add(noPersonDetectedDelayNumericUpDown);
             Controls.Add(popupTimeoutLabel);
             Controls.Add(popupTimeoutNumericUpDown);
+            Controls.Add(trustedWifiGroupBox);
             Icon = ((System.Drawing.Icon) resources.GetObject("$this.Icon"));
             StartPosition = System.Windows.Forms.FormStartPosition.CenterScreen;
             Text = "Motion Lock App";
@@ -224,6 +318,8 @@ namespace LockWhenLeft
             ((System.ComponentModel.ISupportInitialize) noInputActiveDelayNumericUpDown).EndInit();
             ((System.ComponentModel.ISupportInitialize) noPersonDetectedDelayNumericUpDown).EndInit();
             ((System.ComponentModel.ISupportInitialize) popupTimeoutNumericUpDown).EndInit();
+            trustedWifiGroupBox.ResumeLayout(false);
+            trustedWifiGroupBox.PerformLayout();
             ResumeLayout(false);
             PerformLayout();
         }

@@ -56,6 +56,12 @@ public interface ILockStateService : IDisposable
     void SetBatteryState(bool isOnBattery);
 
     /// <summary>
+    ///     Informs the service whether the PC is connected to a trusted Wi-Fi network.
+    ///     While trusted, the camera stays off and the workstation is never locked.
+    /// </summary>
+    void SetTrustedLocation(bool isTrusted);
+
+    /// <summary>
     ///     Informs the service whether the user session is locked.
     /// </summary>
     void SetSessionLockState(bool isLocked);

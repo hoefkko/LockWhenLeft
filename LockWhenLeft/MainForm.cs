@@ -1,13 +1,17 @@
 using System;
 using System.Collections.Generic;
+using System.Collections.Specialized;
 using System.Diagnostics;
 using System.Drawing;
 using System.IO;
+using System.Linq;
+using System.Net.NetworkInformation;
 using System.Runtime.InteropServices;
 using System.Threading;
 using System.Windows.Forms;
 using LockWhenLeft.Properties;
 using Microsoft.Win32;
+using Timer = System.Windows.Forms.Timer;
 
 namespace LockWhenLeft;
 
@@ -34,6 +38,11 @@ public partial class MainForm : Form
     private const int PersonDetectedEventId = 1002;
     private const int NoPersonDetectedLockEventId = 1003;
     private const int NoPersonButChairDetectedLockEventId = 1004;
+    private const int TrustedLocationEventId = 1005;
+
+    private const string TrayText = "Motion Lock App";
+    private const int MaxTrayTextLength = 63;
+    private const int WifiCheckIntervalMs = 5000;
 
     #endregion
 
@@ -53,6 +62,10 @@ public partial class MainForm : Form
 
     private bool _pauseWasEnabledByAC;
     private readonly AutoStart _autoStart;
+    private readonly Timer _screenSaveTimer;
+    private readonly Timer _wifiCheckTimer;
+    private IReadOnlyList<string> _connectedSsids = Array.Empty<string>();
+    private bool _isTrustedLocation;
 
     #endregion
 
@@ -61,7 +74,10 @@ public partial class MainForm : Form
     public MainForm(IPersonDetector detector, ILockStateService lockService)
     {
         InitializeComponent();
-
+        _screenSaveTimer = new System.Windows.Forms.Timer();
+        _screenSaveTimer.Interval = 5000;
+        _screenSaveTimer.Enabled = false;
+        _screenSaveTimer.Tick += (s, e) => StartScreensaver();
         _detector = detector ?? throw new ArgumentNullException(nameof(detector));
         _lockService = lockService ?? throw new ArgumentNullException(nameof(lockService));
 
@@ -82,6 +98,11 @@ public partial class MainForm : Form
         // Setup UI Controls
         SetupDetectionSettings();
         SetupDelaySettings();
+
+        // Before UpdatePowerStatus: that call releases the detector's startup pause, and the camera
+        // must not switch on when the PC starts at a trusted place.
+        _wifiCheckTimer = new Timer {Interval = WifiCheckIntervalMs};
+        SetupTrustedWifiSettings();
 
         chkForceCamera.CheckedChanged += ChkForceCamera_CheckedChanged;
         _autoStart = new AutoStart("LockWhenLeft");
@@ -116,6 +137,8 @@ public partial class MainForm : Form
         {
             SystemEvents.SessionSwitch -= SystemEvents_SessionSwitch;
             SystemEvents.PowerModeChanged -= SystemEvents_PowerModeChanged;
+            NetworkChange.NetworkAddressChanged -= NetworkChange_NetworkAddressChanged;
+            _wifiCheckTimer.Stop();
             _lockService?.Dispose();
             _trayIcon?.Dispose();
         }
@@ -140,6 +163,7 @@ public partial class MainForm : Form
             case AppIconState.Active_PersonPresent: newIcon = _orangeIcon; break;
             case AppIconState.Active_PersonAbsent: newIcon = _redIcon; break;
             case AppIconState.PausedByUser: newIcon = _whiteIcon; break;
+            case AppIconState.TrustedLocation: newIcon = _whiteIcon; break;
         }
 
         if (_trayIcon != null && _trayIcon.Icon != newIcon) _trayIcon.Icon = newIcon;
@@ -297,13 +321,23 @@ public partial class MainForm : Form
             {
                 Debug.WriteLine($"PC locked at {DateTime.Now}");
                 _lockService.SetSessionLockState(true);
+                _screenSaveTimer.Enabled = true;
             }
             else if (e.Reason == SessionSwitchReason.SessionUnlock)
             {
+                _screenSaveTimer.Enabled = false;
                 Debug.WriteLine($"PC unlocked at {DateTime.Now}");
                 _lockService.SetSessionLockState(false);
             }
         });
+    }
+
+    private void StartScreensaver()
+    {
+        // _screenSaveTimer.Enabled = false;
+        // Thread.Sleep(2000);
+        // Process.Start(new ProcessStartInfo(Application.ExecutablePath)
+        //     {FileName = "C:\\Windows\\System32\\scrnsave.scr", WorkingDirectory = "C:\\Windows\\System32\\", Arguments = "/s"});
     }
 
     private void OnNewFrameAvailable(Bitmap frame)
@@ -353,7 +387,8 @@ public partial class MainForm : Form
     private void ChkForceCamera_CheckedChanged(object sender, EventArgs e)
     {
         _detector.ForceCameraFeed = chkForceCamera.Checked;
-        if (chkForceCamera.Checked)
+        // At a trusted place the detector stays paused, so the camera goes off again when unticked.
+        if (chkForceCamera.Checked && !_isTrustedLocation)
         {
             _detector.Paused = true;
             _detector.Paused = false;
@@ -388,6 +423,128 @@ public partial class MainForm : Form
         _lockService.SetPopupTimeout(newValue);
         Settings.Default.PopupTimeout = newValue;
         Settings.Default.Save();
+    }
+
+    #endregion
+
+    #region Trusted Wi-Fi
+
+    private void SetupTrustedWifiSettings()
+    {
+        Settings.Default.TrustedWifiNetworks ??= new StringCollection();
+        foreach (var name in Settings.Default.TrustedWifiNetworks)
+            if (!string.IsNullOrWhiteSpace(name))
+                trustedWifiListBox.Items.Add(name);
+
+        addWifiButton.Click += (s, e) => AddTrustedWifiFromTextBox();
+        trustedWifiTextBox.KeyDown += (s, e) =>
+        {
+            if (e.KeyCode != Keys.Enter) return;
+            e.SuppressKeyPress = true;
+            AddTrustedWifiFromTextBox();
+        };
+        addCurrentWifiButton.Click += (s, e) =>
+        {
+            foreach (var ssid in _connectedSsids) AddTrustedWifi(ssid);
+        };
+        removeWifiButton.Click += (s, e) => RemoveSelectedTrustedWifi();
+        trustedWifiListBox.KeyDown += (s, e) =>
+        {
+            if (e.KeyCode == Keys.Delete) RemoveSelectedTrustedWifi();
+        };
+        trustedWifiListBox.SelectedIndexChanged += (s, e) =>
+            removeWifiButton.Enabled = trustedWifiListBox.SelectedItems.Count > 0;
+
+        _wifiCheckTimer.Tick += (s, e) => RefreshTrustedLocation();
+        _wifiCheckTimer.Start();
+        NetworkChange.NetworkAddressChanged += NetworkChange_NetworkAddressChanged;
+
+        RefreshTrustedLocation();
+    }
+
+    private void NetworkChange_NetworkAddressChanged(object? sender, EventArgs e)
+    {
+        // Raised on a thread-pool thread; the timer catches anything that happens before the handle exists.
+        if (!IsHandleCreated || IsDisposed) return;
+        try
+        {
+            BeginInvoke(RefreshTrustedLocation);
+        }
+        catch (InvalidOperationException)
+        {
+        }
+    }
+
+    private void AddTrustedWifiFromTextBox()
+    {
+        if (AddTrustedWifi(trustedWifiTextBox.Text))
+            trustedWifiTextBox.Clear();
+    }
+
+    private bool AddTrustedWifi(string name)
+    {
+        name = name.Trim();
+        if (name.Length == 0 || IsTrustedWifi(name)) return false;
+
+        Settings.Default.TrustedWifiNetworks.Add(name);
+        Settings.Default.Save();
+        trustedWifiListBox.Items.Add(name);
+        RefreshTrustedLocation();
+        return true;
+    }
+
+    private void RemoveSelectedTrustedWifi()
+    {
+        var selected = trustedWifiListBox.SelectedItems.Cast<string>().ToList();
+        if (selected.Count == 0) return;
+
+        foreach (var name in selected)
+        {
+            Settings.Default.TrustedWifiNetworks.Remove(name);
+            trustedWifiListBox.Items.Remove(name);
+        }
+
+        Settings.Default.Save();
+        RefreshTrustedLocation();
+    }
+
+    private static bool IsTrustedWifi(string ssid)
+    {
+        return Settings.Default.TrustedWifiNetworks.Cast<string>()
+            .Any(trusted => string.Equals(trusted?.Trim(), ssid, StringComparison.OrdinalIgnoreCase));
+    }
+
+    /// <summary>
+    ///     Reads the connected Wi-Fi networks and tells the lock service whether this is a trusted place.
+    /// </summary>
+    private void RefreshTrustedLocation()
+    {
+        var status = WifiNetworks.GetStatus();
+        _connectedSsids = status.ConnectedSsids;
+        var trustedSsid = _connectedSsids.FirstOrDefault(IsTrustedWifi);
+        var isTrusted = trustedSsid != null;
+
+        if (_connectedSsids.Count > 0)
+            currentWifiLabel.Text =
+                $"Current Wi-Fi: {string.Join(", ", _connectedSsids)}{(isTrusted ? "  (trusted)" : "")}";
+        else if (status.AccessDenied)
+            currentWifiLabel.Text =
+                "Current Wi-Fi: unknown - turn on location access for desktop apps in Windows settings";
+        else
+            currentWifiLabel.Text = "Current Wi-Fi: not connected";
+
+        addCurrentWifiButton.Enabled = _connectedSsids.Any(ssid => !IsTrustedWifi(ssid));
+
+        if (isTrusted == _isTrustedLocation) return;
+        _isTrustedLocation = isTrusted;
+
+        _lockService.SetTrustedLocation(isTrusted);
+        var trayText = isTrusted ? $"{TrayText} - trusted Wi-Fi: {trustedSsid}" : TrayText;
+        _trayIcon.Text = trayText.Length > MaxTrayTextLength ? trayText[..MaxTrayTextLength] : trayText;
+        WriteToEventLog(isTrusted
+                ? $"Connected to trusted Wi-Fi '{trustedSsid}': camera off, workstation will not be locked."
+                : "No trusted Wi-Fi connected: presence detection active.",
+            TrustedLocationEventId);
     }
 
     #endregion

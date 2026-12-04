@@ -1,5 +1,6 @@
 ﻿using System;
 using System.Diagnostics;
+using System.Drawing;
 using System.Runtime.InteropServices;
 using System.Threading;
 // using Gma.System.MouseKeyHook;
@@ -13,7 +14,8 @@ public enum AppIconState
     Standby_InputActive,
     Active_PersonPresent,
     Active_PersonAbsent,
-    PausedByUser
+    PausedByUser,
+    TrustedLocation
 }
 
 public class LockStateService : ILockStateService
@@ -79,6 +81,7 @@ public class LockStateService : ILockStateService
 
     private bool _isManuallyPaused;
     private bool _isOnBattery;
+    private bool _isTrustedLocation;
     private bool _isSessionLocked;
     private double _totalSeconds;
     private bool _motionDetectedProperty;
@@ -111,6 +114,8 @@ public class LockStateService : ILockStateService
         _detector.NoPersonButChairDetected += OnNoMotionDetectedButChairDetected;
         _detector.OnErrorOccurred += errMsg => Debug.WriteLine($"Detector Error: {errMsg}");
 
+        // Keep the camera off until the UI has applied the pause state (battery, trusted Wi-Fi, ...).
+        _detector.Paused = true;
         _detectorThread = new Thread(_detector.Start) {IsBackground = true};
         _detectorThread.Start();
 
@@ -123,7 +128,7 @@ public class LockStateService : ILockStateService
         _enableDetectorTimer = new Timer {Interval = _noInputActiveDelay * 1000}; // Use renamed field
         _enableDetectorTimer.Tick += (s, e) =>
         {
-            if (!_isManuallyPaused && !_isOnBattery && _detector.Paused)
+            if (!IsForcedPause && _detector.Paused)
             {
                 LastMotion = DateTime.Now;
                 _detector.Paused = false;
@@ -147,6 +152,11 @@ public class LockStateService : ILockStateService
     }
 
     public double ElapsedSeconds => _totalSeconds;
+
+    /// <summary>
+    ///     True when the camera must stay off and the PC must not be locked.
+    /// </summary>
+    private bool IsForcedPause => _isManuallyPaused || _isOnBattery || _isTrustedLocation;
 
     public void Stop()
     {
@@ -178,11 +188,20 @@ public class LockStateService : ILockStateService
         UpdateDetectorPauseState();
     }
 
+    public void SetTrustedLocation(bool isTrusted)
+    {
+        if (_isTrustedLocation == isTrusted) return;
+        _isTrustedLocation = isTrusted;
+        Debug.WriteLine($"{DateTime.Now} Trusted location: {isTrusted}");
+        LastMotion = DateTime.Now;
+        UpdateDetectorPauseState();
+    }
+
     public void SetSessionLockState(bool isLocked)
     {
         _isSessionLocked = isLocked;
         Debug.WriteLine($"Locked {isLocked}");
-        if (isLocked && !_isOnBattery)
+        if (isLocked && !_isOnBattery && !_isTrustedLocation)
         {
             _detector.Paused = false;
         }
@@ -276,7 +295,14 @@ public class LockStateService : ILockStateService
 
     private void HandleGlobalInput()
     {
-        if (!_isManuallyPaused && !_isOnBattery)
+        // PROTECTION: Ignore input for 500ms after popup starts.
+        // This prevents the "Window Show" event from immediately canceling the popup.
+        if (_popupVisible && (DateTime.Now - _popupStartTime).TotalMilliseconds < 500)
+        {
+            return;
+        }
+
+        if (!IsForcedPause)
         {
             _enableDetectorTimer.Stop();
             _enableDetectorTimer.Start();
@@ -340,6 +366,9 @@ public class LockStateService : ILockStateService
 
     private void ShowLockPopupInternal()
     {
+        // "Force camera feed" keeps detection running while paused; it must never lead to a lock.
+        if (IsForcedPause) return;
+
         if (!_popupVisible)
         {
             _popupVisible = true;
@@ -367,7 +396,7 @@ public class LockStateService : ILockStateService
 
     private void UpdateDetectorPauseState()
     {
-        var isForcedPause = _isManuallyPaused || _isOnBattery;
+        var isForcedPause = IsForcedPause;
 
         _detector.Paused = isForcedPause;
 
@@ -386,7 +415,11 @@ public class LockStateService : ILockStateService
     {
         var currentIcon = AppIconState.Standby_InputActive;
 
-        if (_isManuallyPaused || _isOnBattery)
+        if (_isTrustedLocation)
+        {
+            currentIcon = AppIconState.TrustedLocation;
+        }
+        else if (_isManuallyPaused || _isOnBattery)
         {
             currentIcon = AppIconState.PausedByUser;
         }
@@ -452,22 +485,61 @@ public class LockStateService : ILockStateService
         return CallNextHookEx(_keyboardHookId, nCode, wParam, lParam);
     }
 
+    // private IntPtr MouseHookCallback(int nCode, IntPtr wParam, IntPtr lParam)
+    // {
+    //     // var sw = Stopwatch.StartNew();
+    //     if (nCode >= 0 && (wParam == WM_LBUTTONDOWN || wParam == WM_RBUTTONDOWN ||
+    //                        wParam == WM_LBUTTONUP || wParam == WM_MOUSEMOVE ||
+    //                        wParam == WM_RBUTTONUP || wParam == WM_MBUTTONDOWN ||
+    //                        wParam == WM_MOUSEHWHEEL || wParam == WM_XBUTTONDOWN ||
+    //                        wParam == WM_XBUTTONUP || wParam == WM_MOUSEWHEEL))
+    //         HandleGlobalInput();
+    //     // Debug.WriteLine($"Mouse hook HandleGlobalInput took {sw.ElapsedMilliseconds}");
+    //     // int vkCode = Marshal.ReadInt32(lParam);
+    //     // Debug.WriteLine($"mouse {vkCode}");
+    //     // sw.Stop();
+    //     // Debug.WriteLine($"Mouse hook took {sw.ElapsedMilliseconds}");
+    //     return CallNextHookEx(_mouseHookId, nCode, wParam, lParam);
+    // }
+    private Point _lastMousePos;
+
     private IntPtr MouseHookCallback(int nCode, IntPtr wParam, IntPtr lParam)
     {
-        // var sw = Stopwatch.StartNew();
-        if (nCode >= 0 && (wParam == WM_LBUTTONDOWN || wParam == WM_RBUTTONDOWN ||
-                           wParam == WM_LBUTTONUP || wParam == WM_MOUSEMOVE ||
-                           wParam == WM_RBUTTONUP || wParam == WM_MBUTTONDOWN ||
-                           wParam == WM_MOUSEHWHEEL || wParam == WM_XBUTTONDOWN ||
-                           wParam == WM_XBUTTONUP || wParam == WM_MOUSEWHEEL))
-            HandleGlobalInput();
-        // Debug.WriteLine($"Mouse hook HandleGlobalInput took {sw.ElapsedMilliseconds}");
-        // int vkCode = Marshal.ReadInt32(lParam);
-        // Debug.WriteLine($"mouse {vkCode}");
-        // sw.Stop();
-        // Debug.WriteLine($"Mouse hook took {sw.ElapsedMilliseconds}");
+        if (nCode >= 0)
+        {
+            bool isActivity = false;
+
+            if (wParam == WM_MOUSEMOVE)
+            {
+                MSLLHOOKSTRUCT mouseStruct = Marshal.PtrToStructure<MSLLHOOKSTRUCT>(lParam);
+                Point currentPos = new Point(mouseStruct.pt.x, mouseStruct.pt.y);
+
+                // 1. Only count as activity if the mouse moved more than 2 pixels
+                if (Math.Abs(currentPos.X - _lastMousePos.X) > 2 || Math.Abs(currentPos.Y - _lastMousePos.Y) > 2)
+                {
+                    _lastMousePos = currentPos;
+                    isActivity = true;
+                }
+            }
+            else if (wParam == WM_LBUTTONDOWN || wParam == WM_RBUTTONDOWN ||
+                     wParam == WM_MBUTTONDOWN || wParam == WM_MOUSEWHEEL ||
+                     wParam == WM_MOUSEHWHEEL || wParam == WM_XBUTTONDOWN)
+            {
+                // 2. Clicks and wheel actions always count as activity
+                isActivity = true;
+            }
+
+            if (isActivity) HandleGlobalInput();
+        }
+
         return CallNextHookEx(_mouseHookId, nCode, wParam, lParam);
     }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct POINT { public int x; public int y; }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct MSLLHOOKSTRUCT { public POINT pt; public uint mouseData; public uint flags; public uint time; public IntPtr dwExtraInfo; }
 
     private void ReleaseUnmanagedResources()
     {
